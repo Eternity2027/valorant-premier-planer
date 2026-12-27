@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Valorant Premier – Team-Verfügbarkeit</title>
+    <meta
+      name="description"
+      content="Klick-&-Ziehen-Raster für die Valorant-Premier-Teamplanung. Ohne Login, Zeiten in 30-Minuten-Slots."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Valorant Premier</p>
+          <h1>Team-Verfügbarkeit</h1>
+          <p class="lede">
+            Klick-&amp;-Ziehen-Raster: Namen wählen, Slots markieren, Link teilen. Kein Login nötig.
+          </p>
+        </div>
+        <div class="hero-actions">
+          <button type="button" class="btn btn-primary" id="copy-link-btn">Link kopieren</button>
+          <button type="button" class="btn btn-secondary" id="new-board-btn">Neues Board</button>
+        </div>
+      </header>
+
+      <section class="toolbar card">
+        <div class="board-meta">
+          <div>
+            <p class="label">Aktuelles Board</p>
+            <h2 id="board-name">Valorant Premier Team</h2>
+          </div>
+          <p class="live-status" id="live-status">Live-Aktualisierung aktiv</p>
+        </div>
+
+        <form class="player-form" id="player-form">
+          <label class="label" for="player-name">Dein Spielername</label>
+          <div class="player-row">
+            <input
+              id="player-name"
+              name="playerName"
+              list="player-suggestions"
+              maxlength="32"
+              autocomplete="nickname"
+              placeholder="Namen eingeben oder auswählen"
+            />
+            <datalist id="player-suggestions"></datalist>
+            <button type="submit" class="btn btn-primary">Eintragen</button>
+          </div>
+          <p class="hint" id="player-hint">Wähle deinen Namen, danach kannst du Zeiten per Klick oder Ziehen markieren.</p>
+        </form>
+      </section>
+
+      <section class="card legend-card">
+        <div class="legend" aria-label="Farblegende">
+          <span class="legend-item"><i class="swatch swatch-empty"></i> Weiß: 0</span>
+          <span class="legend-item"><i class="swatch swatch-partial"></i> Gelb: 1–4 (fehlen noch Leute)</span>
+          <span class="legend-item"><i class="swatch swatch-ready"></i> Grün: 5+ (spielbereit)</span>
+        </div>
+        <div class="range-toggle" role="group" aria-label="Sichtbarer Zeitraum">
+          <button type="button" class="chip is-active" id="range-evening" data-range="evening">14:00–24:00</button>
+          <button type="button" class="chip" id="range-full" data-range="full">Ganzer Tag 00:00–24:00</button>
+        </div>
+      </section>
+
+      <section class="card ready-card">
+        <div class="section-head">
+          <h2>Spielbereite Zeiten (5+ Spieler)</h2>
+          <p class="hint">Zusammenhängende grüne Blöcke, in denen ein 5-Stack möglich ist.</p>
+        </div>
+        <div id="ready-times" class="ready-times" aria-live="polite"></div>
+      </section>
+
+      <nav class="mobile-tabs" aria-label="Ansicht wechseln">
+        <button type="button" class="tab is-active" data-tab="mine">Meine Zeiten</button>
+        <button type="button" class="tab" data-tab="team">Team-Übersicht</button>
+      </nav>
+
+      <section class="grids">
+        <article class="card grid-card" data-panel="mine">
+          <div class="section-head">
+            <h2>Meine Verfügbarkeit</h2>
+            <p class="hint" id="mine-hint">Klicke oder ziehe über die 30-Minuten-Slots, um sie zu markieren oder zu löschen.</p>
+          </div>
+          <div id="my-grid" class="grid-wrap"></div>
+        </article>
+
+        <article class="card grid-card" data-panel="team">
+          <div class="section-head">
+            <h2>Team-Übersicht</h2>
+            <p class="hint">Fahre über einen Slot oder tippe ihn an, um zu sehen, wer verfügbar ist.</p>
+          </div>
+          <div id="team-grid" class="grid-wrap"></div>
+          <div id="slot-detail" class="slot-detail" aria-live="polite">
+            Tippe oder fahre über einen Slot in der Team-Übersicht.
+          </div>
+        </article>
+      </section>
+
+      <section class="card players-card">
+        <div class="section-head">
+          <h2>Spieler im Team</h2>
+          <p class="hint" id="players-hint">Noch niemand hat Zeiten eingetragen.</p>
+        </div>
+        <ul id="player-list" class="player-list"></ul>
+      </section>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+
+    <dialog class="modal" id="board-dialog">
+      <form method="dialog" id="board-form" class="modal-body">
+        <h2>Neues Board anlegen</h2>
+        <p class="hint">Erstelle ein eigenes Raster mit festem Link, zum Beispiel für ein zweites Team.</p>
+        <label class="label" for="board-title">Board-Name</label>
+        <input id="board-title" maxlength="60" placeholder="z. B. Premier Team B" required />
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-secondary" value="cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary" value="create">Board erstellen</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

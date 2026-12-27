@@ -1,0 +1,490 @@
+(() => {
+  const DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+  const DAY_SHORT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+  const SLOTS_PER_DAY = 48;
+  const POLL_MS = 3000;
+  const STORAGE_PREFIX = "premier-availability:";
+
+  const els = {
+    boardName: document.getElementById("board-name"),
+    liveStatus: document.getElementById("live-status"),
+    playerForm: document.getElementById("player-form"),
+    playerName: document.getElementById("player-name"),
+    playerHint: document.getElementById("player-hint"),
+    suggestions: document.getElementById("player-suggestions"),
+    copyBtn: document.getElementById("copy-link-btn"),
+    newBoardBtn: document.getElementById("new-board-btn"),
+    rangeEvening: document.getElementById("range-evening"),
+    rangeFull: document.getElementById("range-full"),
+    readyTimes: document.getElementById("ready-times"),
+    myGrid: document.getElementById("my-grid"),
+    teamGrid: document.getElementById("team-grid"),
+    slotDetail: document.getElementById("slot-detail"),
+    playerList: document.getElementById("player-list"),
+    playersHint: document.getElementById("players-hint"),
+    mineHint: document.getElementById("mine-hint"),
+    toast: document.getElementById("toast"),
+    dialog: document.getElementById("board-dialog"),
+    boardForm: document.getElementById("board-form"),
+    boardTitle: document.getElementById("board-title"),
+    tabs: Array.from(document.querySelectorAll(".tab")),
+  };
+
+  const state = {
+    boardId: resolveBoardId(),
+    board: null,
+    playerName: "",
+    mySlots: new Set(),
+    range: "evening",
+    painting: false,
+    paintValue: true,
+    dirty: false,
+    saving: false,
+    hoverSlot: null,
+  };
+
+  function slugify(value) {
+    return String(value || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+  }
+
+  function resolveBoardId() {
+    const pathMatch = window.location.pathname.match(/^\/(?:board|b)\/([a-z0-9][a-z0-9-]{0,47})\/?$/i);
+    if (pathMatch) return pathMatch[1].toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    const queryBoard = (params.get("board") || "").trim().toLowerCase();
+    if (/^[a-z0-9][a-z0-9-]{0,47}$/.test(queryBoard)) return queryBoard;
+    const newBoard = slugify(params.get("neu") || "");
+    if (newBoard) return newBoard;
+    return "default";
+  }
+
+  function storageKey() {
+    return STORAGE_PREFIX + state.boardId;
+  }
+
+  function visibleSlotRange() {
+    return state.range === "full" ? { start: 0, end: 48 } : { start: 28, end: 48 };
+  }
+
+  function slotIndex(day, halfHour) {
+    return day * SLOTS_PER_DAY + halfHour;
+  }
+
+  function slotLabel(halfHour) {
+    const hours = String(Math.floor(halfHour / 2)).padStart(2, "0");
+    const minutes = halfHour % 2 === 0 ? "00" : "30";
+    return `${hours}:${minutes}`;
+  }
+
+  function slotEndLabel(halfHour) {
+    return halfHour + 1 === 48 ? "24:00" : slotLabel(halfHour + 1);
+  }
+
+  function showToast(message) {
+    els.toast.hidden = false;
+    els.toast.textContent = message;
+    window.clearTimeout(showToast.timer);
+    showToast.timer = window.setTimeout(() => {
+      els.toast.hidden = true;
+    }, 2200);
+  }
+
+  function currentPlayer() {
+    if (!state.board || !state.playerName) return null;
+    const key = state.playerName.toLocaleLowerCase("de-DE");
+    return state.board.players.find((player) => player.name.toLocaleLowerCase("de-DE") === key) || null;
+  }
+
+  function teamCounts() {
+    const counts = Array(DAYS.length * SLOTS_PER_DAY).fill(0);
+    const names = Array.from({ length: counts.length }, () => []);
+    if (!state.board) return { counts, names };
+    for (const player of state.board.players) {
+      for (const slot of player.slots) {
+        counts[slot] += 1;
+        names[slot].push(player.name);
+      }
+    }
+    return { counts, names };
+  }
+
+  function teamClass(count) {
+    if (count >= 5) return "team-ready";
+    if (count >= 1) return "team-partial";
+    return "team-empty";
+  }
+
+  function renderReadyTimes() {
+    const { counts } = teamCounts();
+    const pills = [];
+    for (let day = 0; day < DAYS.length; day += 1) {
+      let start = null;
+      let minCount = Infinity;
+      for (let half = 0; half <= SLOTS_PER_DAY; half += 1) {
+        const count = half < SLOTS_PER_DAY ? counts[slotIndex(day, half)] : 0;
+        if (count >= 5) {
+          if (start === null) {
+            start = half;
+            minCount = count;
+          } else {
+            minCount = Math.min(minCount, count);
+          }
+        } else if (start !== null) {
+          pills.push(
+            `${DAYS[day]} ${slotLabel(start)}–${slotLabel(half)} · ${minCount} Spieler`
+          );
+          start = null;
+          minCount = Infinity;
+        }
+      }
+    }
+    if (!pills.length) {
+      els.readyTimes.innerHTML = `<p class="ready-empty">Aktuell keine Zeiten mit 5 oder mehr Spielern.</p>`;
+      return;
+    }
+    els.readyTimes.innerHTML = pills.map((text) => `<span class="ready-pill">${text}</span>`).join("");
+  }
+
+  function renderPlayers() {
+    const players = state.board?.players || [];
+    els.suggestions.innerHTML = players
+      .map((player) => `<option value="${escapeHtml(player.name)}"></option>`)
+      .join("");
+    if (!players.length) {
+      els.playersHint.textContent = "Noch niemand hat Zeiten eingetragen.";
+      els.playerList.innerHTML = "";
+      return;
+    }
+    els.playersHint.textContent = `${players.length} Spieler haben Zeiten gespeichert.`;
+    els.playerList.innerHTML = players
+      .map((player) => `<li>${escapeHtml(player.name)} · ${player.slots.length} Slots</li>`)
+      .join("");
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  function buildGrid(kind) {
+    const { start, end } = visibleSlotRange();
+    const table = document.createElement("table");
+    table.className = "schedule";
+    table.dataset.kind = kind;
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    headRow.innerHTML = `<th class="time-label">Zeit</th>${DAYS.map(
+      (day, index) =>
+        `<th aria-label="${day}"><span class="day-full">${day}</span><span class="day-short">${DAY_SHORT[index]}</span></th>`
+    ).join("")}`;
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = document.createElement("tbody");
+    for (let half = start; half < end; half += 1) {
+      const row = document.createElement("tr");
+      const timeCell = document.createElement("th");
+      timeCell.className = "time-label";
+      timeCell.textContent = slotLabel(half);
+      row.appendChild(timeCell);
+      for (let day = 0; day < DAYS.length; day += 1) {
+        const cell = document.createElement("td");
+        cell.className = "slot";
+        cell.dataset.slot = String(slotIndex(day, half));
+        cell.dataset.day = String(day);
+        cell.dataset.half = String(half);
+        cell.title = `${DAYS[day]} ${slotLabel(half)}–${slotEndLabel(half)}`;
+        row.appendChild(cell);
+      }
+      tbody.appendChild(row);
+    }
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function paintMineGrid() {
+    const table = els.myGrid.querySelector("table");
+    if (!table) return;
+    for (const cell of table.querySelectorAll(".slot")) {
+      const slot = Number(cell.dataset.slot);
+      cell.classList.toggle("mine-on", state.mySlots.has(slot));
+    }
+  }
+
+  function paintTeamGrid() {
+    const table = els.teamGrid.querySelector("table");
+    if (!table) return;
+    const { counts } = teamCounts();
+    for (const cell of table.querySelectorAll(".slot")) {
+      const slot = Number(cell.dataset.slot);
+      const count = counts[slot];
+      cell.className = `slot ${teamClass(count)}${state.hoverSlot === slot ? " is-hot" : ""}`;
+      cell.innerHTML = count > 0 ? `<span class="slot-count">${count}</span>` : "";
+    }
+  }
+
+  function renderGrids() {
+    els.myGrid.replaceChildren(buildGrid("mine"));
+    els.teamGrid.replaceChildren(buildGrid("team"));
+    paintMineGrid();
+    paintTeamGrid();
+    bindTeamGrid();
+  }
+
+  function updateSlotDetail(slot) {
+    if (slot == null) {
+      els.slotDetail.textContent = "Tippe oder fahre über einen Slot in der Team-Übersicht.";
+      return;
+    }
+    const day = Math.floor(slot / SLOTS_PER_DAY);
+    const half = slot % SLOTS_PER_DAY;
+    const { names, counts } = teamCounts();
+    const available = names[slot];
+    const when = `${DAYS[day]} ${slotLabel(half)}–${slotEndLabel(half)}`;
+    if (!available.length) {
+      els.slotDetail.textContent = `${when}: niemand verfügbar.`;
+      return;
+    }
+    els.slotDetail.textContent = `${when}: ${counts[slot]} Spieler verfügbar – ${available.join(", ")}`;
+  }
+
+  function cellFromPoint(event) {
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const cell = target ? target.closest("#my-grid .slot") : null;
+    return cell;
+  }
+
+  function applyPaint(cell) {
+    if (!cell || !state.playerName) return;
+    const slot = Number(cell.dataset.slot);
+    if (state.paintValue) state.mySlots.add(slot);
+    else state.mySlots.delete(slot);
+    cell.classList.toggle("mine-on", state.paintValue);
+    state.dirty = true;
+  }
+
+  function startPaint(event) {
+    const cell = event.target.closest("#my-grid .slot");
+    if (!cell) return;
+    if (!state.playerName) {
+      showToast("Bitte zuerst deinen Spielernamen eintragen.");
+      return;
+    }
+    event.preventDefault();
+    if (typeof cell.setPointerCapture === "function" && event.pointerId != null) {
+      try {
+        cell.setPointerCapture(event.pointerId);
+      } catch (_error) {
+        // Capture is optional; dragging still works via elementFromPoint.
+      }
+    }
+    state.painting = true;
+    const slot = Number(cell.dataset.slot);
+    state.paintValue = !state.mySlots.has(slot);
+    applyPaint(cell);
+  }
+
+  function movePaint(event) {
+    if (!state.painting) return;
+    event.preventDefault();
+    applyPaint(cellFromPoint(event));
+  }
+
+  async function endPaint() {
+    if (!state.painting) return;
+    state.painting = false;
+    if (state.dirty) await saveAvailability();
+  }
+
+  function bindTeamGrid() {
+    const table = els.teamGrid.querySelector("table");
+    if (!table) return;
+    table.addEventListener("pointerover", (event) => {
+      const cell = event.target.closest(".slot");
+      if (!cell) return;
+      state.hoverSlot = Number(cell.dataset.slot);
+      paintTeamGrid();
+      updateSlotDetail(state.hoverSlot);
+    });
+    table.addEventListener("pointerleave", () => {
+      state.hoverSlot = null;
+      paintTeamGrid();
+    });
+    table.addEventListener("click", (event) => {
+      const cell = event.target.closest(".slot");
+      if (!cell) return;
+      state.hoverSlot = Number(cell.dataset.slot);
+      paintTeamGrid();
+      updateSlotDetail(state.hoverSlot);
+    });
+  }
+
+  async function fetchBoard() {
+    const response = await fetch(`/api/boards/${encodeURIComponent(state.boardId)}`);
+    if (!response.ok) throw new Error("Board konnte nicht geladen werden.");
+    return response.json();
+  }
+
+  async function saveAvailability() {
+    if (!state.playerName) return;
+    state.saving = true;
+    try {
+      const response = await fetch(`/api/boards/${encodeURIComponent(state.boardId)}/availability`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerName: state.playerName,
+          slots: Array.from(state.mySlots).sort((a, b) => a - b),
+        }),
+      });
+      if (!response.ok) throw new Error("Speichern fehlgeschlagen.");
+      state.board = await response.json();
+      state.dirty = false;
+      localStorage.setItem(storageKey(), state.playerName);
+      syncFromBoard({ keepLocalSlots: true });
+      els.liveStatus.textContent = "Gespeichert · Live-Aktualisierung aktiv";
+    } catch (error) {
+      showToast("Speichern fehlgeschlagen. Bitte erneut versuchen.");
+      els.liveStatus.textContent = "Speichern fehlgeschlagen";
+    } finally {
+      state.saving = false;
+    }
+  }
+
+  function syncFromBoard({ keepLocalSlots = false } = {}) {
+    els.boardName.textContent = state.board.name;
+    document.title = `${state.board.name} – Team-Verfügbarkeit`;
+    const player = currentPlayer();
+    if (!keepLocalSlots) {
+      state.mySlots = new Set(player ? player.slots : []);
+    }
+    if (state.playerName) {
+      els.playerHint.textContent = `Du trägst Zeiten als ${state.playerName} ein.`;
+      els.mineHint.textContent = "Klicke oder ziehe über die 30-Minuten-Slots, um sie zu markieren oder zu löschen.";
+    }
+    renderPlayers();
+    renderReadyTimes();
+    paintMineGrid();
+    paintTeamGrid();
+    if (state.hoverSlot != null) updateSlotDetail(state.hoverSlot);
+  }
+
+  async function loadBoard({ initial = false } = {}) {
+    state.board = await fetchBoard();
+    if (initial) {
+      const remembered = localStorage.getItem(storageKey());
+      if (remembered) {
+        state.playerName = remembered;
+        els.playerName.value = remembered;
+      }
+      renderGrids();
+    }
+    if (!state.painting && !state.saving && !state.dirty) {
+      syncFromBoard();
+    } else {
+      renderPlayers();
+      renderReadyTimes();
+      paintTeamGrid();
+    }
+    els.liveStatus.textContent = "Live-Aktualisierung aktiv";
+  }
+
+  function setRange(range) {
+    state.range = range;
+    els.rangeEvening.classList.toggle("is-active", range === "evening");
+    els.rangeFull.classList.toggle("is-active", range === "full");
+    renderGrids();
+    paintMineGrid();
+    paintTeamGrid();
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast("Link kopiert!");
+    } catch (_error) {
+      window.prompt("Link kopieren:", window.location.href);
+    }
+  }
+
+  els.playerForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = els.playerName.value.replace(/\s+/g, " ").trim();
+    if (!name) {
+      showToast("Bitte einen Spielernamen eingeben.");
+      return;
+    }
+    state.playerName = name;
+    localStorage.setItem(storageKey(), name);
+    const player = currentPlayer();
+    state.mySlots = new Set(player ? player.slots : []);
+    paintMineGrid();
+    els.playerHint.textContent = `Du trägst Zeiten als ${name} ein.`;
+    if (!player) await saveAvailability();
+    else showToast(`Willkommen zurück, ${name}!`);
+  });
+
+  els.copyBtn.addEventListener("click", copyLink);
+  els.rangeEvening.addEventListener("click", () => setRange("evening"));
+  els.rangeFull.addEventListener("click", () => setRange("full"));
+  els.newBoardBtn.addEventListener("click", () => {
+    els.boardTitle.value = "";
+    els.dialog.showModal();
+  });
+  els.boardForm.addEventListener("submit", async (event) => {
+    const submitter = event.submitter;
+    if (!submitter || submitter.value !== "create") return;
+    event.preventDefault();
+    const name = els.boardTitle.value.replace(/\s+/g, " ").trim();
+    if (!name) return;
+    const response = await fetch("/api/boards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, id: slugify(name) }),
+    });
+    const payload = await response.json();
+    if (response.status === 409 && payload.id) {
+      window.location.href = `/board/${payload.id}`;
+      return;
+    }
+    if (!response.ok) {
+      showToast(payload.error || "Board konnte nicht erstellt werden.");
+      return;
+    }
+    window.location.href = `/board/${payload.id}`;
+  });
+
+  els.tabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      els.tabs.forEach((item) => item.classList.toggle("is-active", item === tab));
+      document.body.classList.toggle("show-team", tab.dataset.tab === "team");
+    });
+  });
+
+  els.myGrid.addEventListener("pointerdown", startPaint);
+  window.addEventListener("pointermove", movePaint, { passive: false });
+  window.addEventListener("pointerup", endPaint);
+  window.addEventListener("pointercancel", endPaint);
+
+  window.setInterval(() => {
+    loadBoard().catch(() => {
+      els.liveStatus.textContent = "Aktualisierung gerade nicht möglich";
+    });
+  }, POLL_MS);
+
+  loadBoard({ initial: true }).catch(() => {
+    els.liveStatus.textContent = "Board konnte nicht geladen werden.";
+  });
+})();
