@@ -2,18 +2,23 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {
+  SLOT_SCHEMA_VERSION,
+  convertLegacyHalfHourSlots,
+  normalizeStoredHourSlots,
+  parseSlotList,
+} = require('./slots');
 
 const DEFAULT_BOARD_ID = 'default';
-const DEFAULT_BOARD_NAME = 'Valorant Premier Team';
+const DEFAULT_BOARD_NAME = 'Team Eternity';
+const LEGACY_DEFAULT_BOARD_NAME = 'Valorant Premier Team';
 
 function nowIso() {
   return new Date().toISOString();
 }
 
 function parseSlots(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string') return JSON.parse(raw);
-  return [];
+  return normalizeStoredHourSlots(parseSlotList(raw));
 }
 
 function toIso(value) {
@@ -108,6 +113,10 @@ function createSqliteStore() {
       PRIMARY KEY (board_id, name_key),
       FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
 
   const statements = {
@@ -115,9 +124,18 @@ function createSqliteStore() {
     insertBoard: db.prepare(
       'INSERT INTO boards (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)'
     ),
+    renameBoard: db.prepare('UPDATE boards SET name = ?, updated_at = ? WHERE id = ?'),
     touchBoard: db.prepare('UPDATE boards SET updated_at = ? WHERE id = ?'),
     listPlayers: db.prepare(
       'SELECT display_name, slots, updated_at FROM players WHERE board_id = ? ORDER BY display_name COLLATE NOCASE'
+    ),
+    listAllPlayerSlots: db.prepare('SELECT board_id, name_key, slots FROM players'),
+    updatePlayerSlots: db.prepare(
+      'UPDATE players SET slots = ? WHERE board_id = ? AND name_key = ?'
+    ),
+    getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
+    setMeta: db.prepare(
+      'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ),
     upsertPlayer: db.prepare(`
       INSERT INTO players (board_id, name_key, display_name, slots, updated_at)
@@ -129,9 +147,20 @@ function createSqliteStore() {
     `),
   };
 
+  function migrateLegacySlotsIfNeeded() {
+    const current = statements.getMeta.get('slot_schema');
+    if (current && current.value === SLOT_SCHEMA_VERSION) return;
+    for (const row of statements.listAllPlayerSlots.all()) {
+      const converted = convertLegacyHalfHourSlots(row.slots);
+      statements.updatePlayerSlots.run(JSON.stringify(converted), row.board_id, row.name_key);
+    }
+    statements.setMeta.run('slot_schema', SLOT_SCHEMA_VERSION);
+  }
+
   return {
     kind: 'sqlite',
     async init() {
+      migrateLegacySlotsIfNeeded();
       await this.ensureDefaultBoard();
     },
     async getBoardRow(boardId) {
@@ -150,9 +179,14 @@ function createSqliteStore() {
       return this.readBoard(id);
     },
     async ensureDefaultBoard() {
-      if (!statements.getBoard.get(DEFAULT_BOARD_ID)) {
-        const ts = nowIso();
+      const existing = statements.getBoard.get(DEFAULT_BOARD_ID);
+      const ts = nowIso();
+      if (!existing) {
         statements.insertBoard.run(DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, ts, ts);
+        return;
+      }
+      if (existing.name === LEGACY_DEFAULT_BOARD_NAME) {
+        statements.renameBoard.run(DEFAULT_BOARD_NAME, ts, DEFAULT_BOARD_ID);
       }
     },
     async saveAvailability(boardId, nameKey, displayName, slots) {
@@ -216,6 +250,13 @@ function createPostgresStore(databaseUrl) {
           PRIMARY KEY (board_id, name_key)
         )
       `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      `);
+      await migratePostgresLegacySlots(pool);
       await this.ensureDefaultBoard();
     },
     async getBoardRow(boardId) {
@@ -250,6 +291,10 @@ function createPostgresStore(databaseUrl) {
         'INSERT INTO boards (id, name, created_at, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
         [DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME, ts, ts]
       );
+      await pool.query(
+        'UPDATE boards SET name = $1, updated_at = $2 WHERE id = $3 AND name = $4',
+        [DEFAULT_BOARD_NAME, ts, DEFAULT_BOARD_ID, LEGACY_DEFAULT_BOARD_NAME]
+      );
     },
     async saveAvailability(boardId, nameKey, displayName, slots) {
       const ts = nowIso();
@@ -271,6 +316,24 @@ function createPostgresStore(databaseUrl) {
   };
 }
 
+async function migratePostgresLegacySlots(pool) {
+  const current = await pool.query('SELECT value FROM meta WHERE key = $1', ['slot_schema']);
+  if (current.rows[0] && current.rows[0].value === SLOT_SCHEMA_VERSION) return;
+  const players = await pool.query('SELECT board_id, name_key, slots FROM players');
+  for (const row of players.rows) {
+    const converted = convertLegacyHalfHourSlots(row.slots);
+    await pool.query(
+      'UPDATE players SET slots = $1::jsonb WHERE board_id = $2 AND name_key = $3',
+      [JSON.stringify(converted), row.board_id, row.name_key]
+    );
+  }
+  await pool.query(
+    `INSERT INTO meta (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    ['slot_schema', SLOT_SCHEMA_VERSION]
+  );
+}
+
 function createStore() {
   const databaseUrl = String(process.env.DATABASE_URL || '').trim();
   if (databaseUrl) return createPostgresStore(databaseUrl);
@@ -281,6 +344,7 @@ module.exports = {
   createStore,
   DEFAULT_BOARD_ID,
   DEFAULT_BOARD_NAME,
+  LEGACY_DEFAULT_BOARD_NAME,
   preferredSsl,
   isInternalPostgresHost,
   normalizeDatabaseUrl,

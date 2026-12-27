@@ -64,7 +64,7 @@ test('postgres stores availability across process restarts', { skip: !databaseUr
   const saved = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ playerName: 'Sage', slots: [40, 41] }),
+    body: JSON.stringify({ playerName: 'Sage', slots: [20, 21] }),
   }).then((res) => res.json());
   assert.equal(saved.players.some((player) => player.name === 'Sage'), true);
 
@@ -84,5 +84,5 @@ test('postgres stores availability across process restarts', { skip: !databaseUr
   const reloaded = await fetch(`http://127.0.0.1:${port}/api/boards/default`).then((res) => res.json());
   const sage = reloaded.players.find((player) => player.name === 'Sage');
   assert.ok(sage);
-  assert.deepEqual(sage.slots, [40, 41]);
+  assert.deepEqual(sage.slots, [20, 21]);
 });

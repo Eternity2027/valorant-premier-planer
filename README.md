@@ -1,10 +1,10 @@
-# Valorant Premier – Team-Verfügbarkeit
+# Team Eternity – Verfügbarkeit
 
-Klick-&-Ziehen-Raster (When2meet-Stil) für die Valorant-Premier-Terminfindung.
+Klick-&-Ziehen-Raster (When2meet-Stil) für die Terminfindung von Team Eternity.
 
 ## Funktionen
 
-- Wochenraster von Montag bis Sonntag in 30-Minuten-Slots
+- Wochenraster von Montag bis Sonntag in 1-Stunden-Slots
 - Standardansicht 14:00–24:00, umschaltbar auf 00:00–24:00
 - Verfügbarkeit per Klick und Ziehen markieren, ohne Checkboxen
 - Team-Übersicht mit fester Farbcodierung: Weiß = 0, Gelb = 1–4, Grün = 5+

@@ -1,7 +1,9 @@
 (() => {
   const DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
   const DAY_SHORT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-  const SLOTS_PER_DAY = 48;
+  const SLOTS_PER_DAY = 24;
+  const MAX_HOUR_SLOT = DAYS.length * SLOTS_PER_DAY - 1;
+  const HALF_HOURS_PER_DAY = 48;
   const POLL_MS = 3000;
   const STORAGE_PREFIX = "premier-availability:";
 
@@ -73,21 +75,36 @@
   }
 
   function visibleSlotRange() {
-    return state.range === "full" ? { start: 0, end: 48 } : { start: 28, end: 48 };
+    return state.range === "full" ? { start: 0, end: 24 } : { start: 14, end: 24 };
   }
 
-  function slotIndex(day, halfHour) {
-    return day * SLOTS_PER_DAY + halfHour;
+  function slotIndex(day, hour) {
+    return day * SLOTS_PER_DAY + hour;
   }
 
-  function slotLabel(halfHour) {
-    const hours = String(Math.floor(halfHour / 2)).padStart(2, "0");
-    const minutes = halfHour % 2 === 0 ? "00" : "30";
-    return `${hours}:${minutes}`;
+  function slotLabel(hour) {
+    return `${String(hour).padStart(2, "0")}:00`;
   }
 
-  function slotEndLabel(halfHour) {
-    return halfHour + 1 === 48 ? "24:00" : slotLabel(halfHour + 1);
+  function slotEndLabel(hour) {
+    return hour + 1 === 24 ? "24:00" : slotLabel(hour + 1);
+  }
+
+  function normalizeClientSlots(slots) {
+    const values = Array.isArray(slots) ? slots.map(Number).filter(Number.isInteger) : [];
+    const unique = new Set();
+    const looksLegacy = values.some((slot) => slot > MAX_HOUR_SLOT);
+    for (const slot of values) {
+      if (looksLegacy) {
+        if (slot < 0 || slot > DAYS.length * HALF_HOURS_PER_DAY - 1) continue;
+        const day = Math.floor(slot / HALF_HOURS_PER_DAY);
+        const hour = Math.floor((slot % HALF_HOURS_PER_DAY) / 2);
+        unique.add(day * SLOTS_PER_DAY + hour);
+      } else if (slot >= 0 && slot <= MAX_HOUR_SLOT) {
+        unique.add(slot);
+      }
+    }
+    return unique;
   }
 
   function showToast(message) {
@@ -110,7 +127,8 @@
     const names = Array.from({ length: counts.length }, () => []);
     if (!state.board) return { counts, names };
     for (const player of state.board.players) {
-      for (const slot of player.slots) {
+      for (const slot of normalizeClientSlots(player.slots)) {
+        if (slot < 0 || slot >= counts.length) continue;
         counts[slot] += 1;
         names[slot].push(player.name);
       }
@@ -130,18 +148,18 @@
     for (let day = 0; day < DAYS.length; day += 1) {
       let start = null;
       let minCount = Infinity;
-      for (let half = 0; half <= SLOTS_PER_DAY; half += 1) {
-        const count = half < SLOTS_PER_DAY ? counts[slotIndex(day, half)] : 0;
+      for (let hour = 0; hour <= SLOTS_PER_DAY; hour += 1) {
+        const count = hour < SLOTS_PER_DAY ? counts[slotIndex(day, hour)] : 0;
         if (count >= 5) {
           if (start === null) {
-            start = half;
+            start = hour;
             minCount = count;
           } else {
             minCount = Math.min(minCount, count);
           }
         } else if (start !== null) {
           pills.push(
-            `${DAYS[day]} ${slotLabel(start)}–${slotLabel(half)} · ${minCount} Spieler`
+            `${DAYS[day]} ${slotLabel(start)}–${slotLabel(hour)} · ${minCount} Spieler`
           );
           start = null;
           minCount = Infinity;
@@ -167,7 +185,7 @@
     }
     els.playersHint.textContent = `${players.length} Spieler haben Zeiten gespeichert.`;
     els.playerList.innerHTML = players
-      .map((player) => `<li>${escapeHtml(player.name)} · ${player.slots.length} Slots</li>`)
+      .map((player) => `<li>${escapeHtml(player.name)} · ${normalizeClientSlots(player.slots).size} Stunden</li>`)
       .join("");
   }
 
@@ -193,19 +211,19 @@
     thead.appendChild(headRow);
     table.appendChild(thead);
     const tbody = document.createElement("tbody");
-    for (let half = start; half < end; half += 1) {
+    for (let hour = start; hour < end; hour += 1) {
       const row = document.createElement("tr");
       const timeCell = document.createElement("th");
       timeCell.className = "time-label";
-      timeCell.textContent = slotLabel(half);
+      timeCell.textContent = slotLabel(hour);
       row.appendChild(timeCell);
       for (let day = 0; day < DAYS.length; day += 1) {
         const cell = document.createElement("td");
         cell.className = "slot";
-        cell.dataset.slot = String(slotIndex(day, half));
+        cell.dataset.slot = String(slotIndex(day, hour));
         cell.dataset.day = String(day);
-        cell.dataset.half = String(half);
-        cell.title = `${DAYS[day]} ${slotLabel(half)}–${slotEndLabel(half)}`;
+        cell.dataset.hour = String(hour);
+        cell.title = `${DAYS[day]} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
         row.appendChild(cell);
       }
       tbody.appendChild(row);
@@ -245,14 +263,14 @@
 
   function updateSlotDetail(slot) {
     if (slot == null) {
-      els.slotDetail.textContent = "Tippe oder fahre über einen Slot in der Team-Übersicht.";
+      els.slotDetail.textContent = "Tippe oder fahre über eine Stunde in der Team-Übersicht.";
       return;
     }
     const day = Math.floor(slot / SLOTS_PER_DAY);
-    const half = slot % SLOTS_PER_DAY;
+    const hour = slot % SLOTS_PER_DAY;
     const { names, counts } = teamCounts();
     const available = names[slot];
-    const when = `${DAYS[day]} ${slotLabel(half)}–${slotEndLabel(half)}`;
+    const when = `${DAYS[day]} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
     if (!available.length) {
       els.slotDetail.textContent = `${when}: niemand verfügbar.`;
       return;
@@ -365,14 +383,14 @@
 
   function syncFromBoard({ keepLocalSlots = false } = {}) {
     els.boardName.textContent = state.board.name;
-    document.title = `${state.board.name} – Team-Verfügbarkeit`;
+    document.title = `${state.board.name} – Verfügbarkeit`;
     const player = currentPlayer();
     if (!keepLocalSlots) {
-      state.mySlots = new Set(player ? player.slots : []);
+      state.mySlots = player ? normalizeClientSlots(player.slots) : new Set();
     }
     if (state.playerName) {
       els.playerHint.textContent = `Du trägst Zeiten als ${state.playerName} ein.`;
-      els.mineHint.textContent = "Klicke oder ziehe über die 30-Minuten-Slots, um sie zu markieren oder zu löschen.";
+      els.mineHint.textContent = "Klicke oder ziehe über die 1-Stunden-Slots, um sie zu markieren oder zu löschen.";
     }
     renderPlayers();
     renderReadyTimes();
@@ -429,7 +447,7 @@
     state.playerName = name;
     localStorage.setItem(storageKey(), name);
     const player = currentPlayer();
-    state.mySlots = new Set(player ? player.slots : []);
+    state.mySlots = player ? normalizeClientSlots(player.slots) : new Set();
     paintMineGrid();
     els.playerHint.textContent = `Du trägst Zeiten als ${name} ein.`;
     if (!player) await saveAvailability();

@@ -3,9 +3,9 @@
 const path = require('node:path');
 const express = require('express');
 const { createStore, DEFAULT_BOARD_ID } = require('./store');
+const { parseIncomingSlots } = require('./slots');
 
 const PORT = Number(process.env.PORT) || 3000;
-const MAX_SLOT_INDEX = 7 * 48 - 1;
 const MAX_NAME_LENGTH = 32;
 const MAX_BOARD_NAME_LENGTH = 60;
 
@@ -44,14 +44,7 @@ function nameKey(name) {
 }
 
 function parseSlots(raw) {
-  if (!Array.isArray(raw)) return null;
-  const unique = new Set();
-  for (const item of raw) {
-    const slot = Number(item);
-    if (!Number.isInteger(slot) || slot < 0 || slot > MAX_SLOT_INDEX) return null;
-    unique.add(slot);
-  }
-  return Array.from(unique).sort((a, b) => a - b);
+  return parseIncomingSlots(raw);
 }
 
 function asyncHandler(handler) {
@@ -169,7 +162,7 @@ async function start() {
   await store.init();
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Valorant Premier Verfügbarkeit läuft auf http://127.0.0.1:${PORT} (${store.kind})`
+      `Team Eternity Verfügbarkeit läuft auf http://127.0.0.1:${PORT} (${store.kind})`
     );
   });
   return server;

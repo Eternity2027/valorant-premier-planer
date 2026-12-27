@@ -62,32 +62,52 @@ test('healthz returns ok', async () => {
 test('default board starts empty and persists player slots', async () => {
   const empty = await fetch(`http://127.0.0.1:${port}/api/boards/default`).then((res) => res.json());
   assert.equal(empty.id, 'default');
+  assert.equal(empty.name, 'Team Eternity');
   assert.equal(empty.players.length, 0);
 
   const saved = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ playerName: 'Jett', slots: [39, 40, 41] }),
+    body: JSON.stringify({ playerName: 'Jett', slots: [19, 20, 21] }),
   }).then((res) => res.json());
 
   assert.equal(saved.players.length, 1);
-  assert.deepEqual(saved.players[0].slots, [39, 40, 41]);
+  assert.deepEqual(saved.players[0].slots, [19, 20, 21]);
 
   const reloaded = await fetch(`http://127.0.0.1:${port}/api/boards/default`).then((res) => res.json());
   assert.equal(reloaded.players[0].name, 'Jett');
-  assert.deepEqual(reloaded.players[0].slots, [39, 40, 41]);
+  assert.deepEqual(reloaded.players[0].slots, [19, 20, 21]);
+});
+
+test('hour slots reject out-of-range values and map legacy half-hour keys', async () => {
+  const invalid = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerName: 'Reyna', slots: [336] }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const mapped = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerName: 'Reyna', slots: [38, 39, 200] }),
+  });
+  assert.equal(mapped.status, 200);
+  const board = await mapped.json();
+  const reyna = board.players.find((player) => player.name === 'Reyna');
+  assert.deepEqual(reyna.slots, [19, 100]);
 });
 
 test('named boards can be created and loaded by id', async () => {
   const created = await fetch(`http://127.0.0.1:${port}/api/boards`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Premier Team B' }),
+    body: JSON.stringify({ name: 'Team B' }),
   });
   assert.equal(created.status, 201);
   const board = await created.json();
-  assert.equal(board.id, 'premier-team-b');
+  assert.equal(board.id, 'team-b');
 
-  const loaded = await fetch(`http://127.0.0.1:${port}/api/boards/premier-team-b`).then((res) => res.json());
-  assert.equal(loaded.name, 'Premier Team B');
+  const loaded = await fetch(`http://127.0.0.1:${port}/api/boards/team-b`).then((res) => res.json());
+  assert.equal(loaded.name, 'Team B');
 });

@@ -29,6 +29,7 @@ body {
   color: var(--text);
   font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -38,7 +39,9 @@ body {
 .page {
   width: min(1280px, calc(100% - 24px));
   margin: 0 auto;
-  padding: 12px 0 40px;
+  padding: 12px 0 calc(40px + env(safe-area-inset-bottom));
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 .hero,
@@ -267,6 +270,8 @@ h2 {
   background: #fff;
   max-width: 100%;
   container-type: inline-size;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .schedule {
@@ -325,11 +330,12 @@ h2 {
 
 .slot {
   width: 12.5%;
-  height: 26px;
+  height: 36px;
   padding: 0;
   background: #fff;
   cursor: pointer;
   touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .slot.mine-on {
@@ -359,8 +365,8 @@ h2 {
 }
 
 .slot-count {
-  font-size: 0.72rem;
-  line-height: 26px;
+  font-size: 0.82rem;
+  line-height: 36px;
 }
 
 .slot-detail {
@@ -454,16 +460,25 @@ h2 {
 
   .page {
     width: min(100% - 16px, 1280px);
-    padding-top: 12px;
+    padding-top: calc(12px + env(safe-area-inset-top));
   }
 
   .time-label {
-    width: 46px;
-    font-size: 0.68rem;
+    width: 52px;
+    font-size: 0.74rem;
   }
 
   .slot {
-    height: 30px;
+    height: 44px;
+  }
+
+  .slot-count {
+    font-size: 0.9rem;
+    line-height: 44px;
+  }
+
+  .schedule th {
+    padding: 10px 2px;
   }
 
   .hero-actions .btn,
