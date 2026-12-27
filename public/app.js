@@ -6,7 +6,7 @@
   const HALF_HOURS_PER_DAY = 48;
   const POLL_MS = 3000;
   const STORAGE_PREFIX = "premier-availability:";
-  const WEEK_WINDOW = 5;
+  const WEEK_WINDOW = 7;
   const TIME_ZONE = "Europe/Berlin";
 
   const els = {

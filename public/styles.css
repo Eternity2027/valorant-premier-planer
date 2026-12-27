@@ -255,6 +255,7 @@ h2 {
 
 .week-tabs {
   display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;

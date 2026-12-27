@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -27,4 +29,9 @@ test('week helpers snap dates to Monday and format German day labels', () => {
     '2027-01-03',
   ]);
   assert.equal(addDaysYmd(currentMonday(), 7) > currentMonday(), true);
+});
+
+test('week tab bar shows the current week plus the next 6 weeks', () => {
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(appJs, /const WEEK_WINDOW = 7;/);
 });
