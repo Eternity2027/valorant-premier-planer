@@ -285,18 +285,23 @@
     els.readyTimes.innerHTML = pills.map((text) => `<span class="ready-pill">${text}</span>`).join("");
   }
 
+  function playersWithEntries(players) {
+    return (players || []).filter((player) => normalizeClientSlots(player.slots).size >= 1);
+  }
+
   function renderPlayers() {
     const players = state.board?.players || [];
+    const visiblePlayers = playersWithEntries(players);
     els.suggestions.innerHTML = players
       .map((player) => `<option value="${escapeHtml(player.name)}"></option>`)
       .join("");
-    if (!players.length) {
+    if (!visiblePlayers.length) {
       els.playersHint.textContent = "Noch niemand hat Zeiten für diese Woche eingetragen.";
       els.playerList.innerHTML = "";
       return;
     }
-    els.playersHint.textContent = `${players.length} Spieler haben Zeiten für diese Woche gespeichert.`;
-    els.playerList.innerHTML = players
+    els.playersHint.textContent = `${visiblePlayers.length} Spieler haben Zeiten für diese Woche gespeichert.`;
+    els.playerList.innerHTML = visiblePlayers
       .map((player) => `<li>${escapeHtml(player.name)} · ${normalizeClientSlots(player.slots).size} Stunden</li>`)
       .join("");
   }

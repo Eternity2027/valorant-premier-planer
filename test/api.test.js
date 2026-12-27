@@ -126,6 +126,32 @@ test('two weeks store independent availability', async () => {
   assert.deepEqual(loadedB.players.find((player) => player.name === 'Omen').slots, [43, 44]);
 });
 
+test('players with zero slots stay stored and do not remove other availability', async () => {
+  const week = currentMonday();
+  const savedFilled = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerName: 'Sage', slots: [19, 20], week }),
+  }).then((res) => res.json());
+  assert.deepEqual(savedFilled.players.find((player) => player.name === 'Sage').slots, [19, 20]);
+
+  const savedEmpty = await fetch(`http://127.0.0.1:${port}/api/boards/default/availability`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerName: 'gekrom', slots: [], week }),
+  }).then((res) => res.json());
+  const emptyPlayer = savedEmpty.players.find((player) => player.name === 'gekrom');
+  const filledPlayer = savedEmpty.players.find((player) => player.name === 'Sage');
+  assert.ok(emptyPlayer);
+  assert.deepEqual(emptyPlayer.slots, []);
+  assert.deepEqual(filledPlayer.slots, [19, 20]);
+
+  const reloaded = await fetch(`http://127.0.0.1:${port}/api/boards/default?woche=${week}`).then((res) => res.json());
+  assert.deepEqual(reloaded.players.find((player) => player.name === 'gekrom').slots, []);
+  assert.deepEqual(reloaded.players.find((player) => player.name === 'Sage').slots, [19, 20]);
+  assert.deepEqual(reloaded.players.find((player) => player.name === 'Jett').slots, [19, 20, 21]);
+});
+
 test('named boards can be created and loaded by id', async () => {
   const created = await fetch(`http://127.0.0.1:${port}/api/boards`, {
     method: 'POST',
