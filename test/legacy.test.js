@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { addDaysYmd, currentMonday } = require('../weeks');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'premier-legacy-'));
 const dbPath = path.join(tmpDir, 'legacy.db');
@@ -92,8 +93,14 @@ test('legacy half-hour database rows load as hour slots without crashing', async
   assert.equal(response.status, 200);
   const board = await response.json();
   assert.equal(board.name, 'Team Eternity');
+  assert.equal(board.week, currentMonday());
   const jett = board.players.find((player) => player.name === 'Jett');
   const sage = board.players.find((player) => player.name === 'Sage');
   assert.deepEqual(jett.slots, [19, 43]);
   assert.deepEqual(sage.slots, []);
+
+  const nextWeek = addDaysYmd(currentMonday(), 7);
+  const other = await fetch(`http://127.0.0.1:${port}/api/boards/default?woche=${nextWeek}`).then((res) => res.json());
+  assert.equal(other.week, nextWeek);
+  assert.equal(other.players.length, 0);
 });

@@ -8,10 +8,12 @@ const {
   normalizeStoredHourSlots,
   parseSlotList,
 } = require('./slots');
+const { currentMonday } = require('./weeks');
 
 const DEFAULT_BOARD_ID = 'default';
 const DEFAULT_BOARD_NAME = 'Team Eternity';
 const LEGACY_DEFAULT_BOARD_NAME = 'Valorant Premier Team';
+const WEEK_SCHEMA_VERSION = 'weeks-v1';
 
 function nowIso() {
   return new Date().toISOString();
@@ -27,10 +29,11 @@ function toIso(value) {
   return String(value);
 }
 
-function mapBoard(board, players) {
+function mapBoard(board, players, week) {
   return {
     id: board.id,
     name: board.name,
+    week,
     createdAt: toIso(board.created_at),
     updatedAt: toIso(board.updated_at),
     players: players.map((row) => ({
@@ -106,11 +109,12 @@ function createSqliteStore() {
     );
     CREATE TABLE IF NOT EXISTS players (
       board_id TEXT NOT NULL,
+      week TEXT NOT NULL,
       name_key TEXT NOT NULL,
       display_name TEXT NOT NULL,
       slots TEXT NOT NULL,
       updated_at TEXT NOT NULL,
-      PRIMARY KEY (board_id, name_key),
+      PRIMARY KEY (board_id, week, name_key),
       FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
     );
     CREATE TABLE IF NOT EXISTS meta (
@@ -118,6 +122,60 @@ function createSqliteStore() {
       value TEXT NOT NULL
     );
   `);
+
+  function sqliteColumns(table) {
+    return db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+  }
+
+  function migrateSqliteWeekSchemaIfNeeded() {
+    const columns = sqliteColumns('players');
+    const current = db.prepare('SELECT value FROM meta WHERE key = ?').get('week_schema');
+    if (columns.includes('week') && current && current.value === WEEK_SCHEMA_VERSION) return;
+
+    const monday = currentMonday();
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE players_weeks (
+          board_id TEXT NOT NULL,
+          week TEXT NOT NULL,
+          name_key TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          slots TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (board_id, week, name_key),
+          FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+        )
+      `);
+      if (columns.includes('week')) {
+        db.prepare(
+          `INSERT INTO players_weeks (board_id, week, name_key, display_name, slots, updated_at)
+           SELECT board_id, CASE WHEN week IS NULL OR week = '' THEN ? ELSE week END, name_key, display_name, slots, updated_at
+           FROM players`
+        ).run(monday);
+      } else {
+        db.prepare(
+          `INSERT INTO players_weeks (board_id, week, name_key, display_name, slots, updated_at)
+           SELECT board_id, ?, name_key, display_name, slots, updated_at
+           FROM players`
+        ).run(monday);
+      }
+      db.exec('DROP TABLE players');
+      db.exec('ALTER TABLE players_weeks RENAME TO players');
+      db.prepare(
+        'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+      ).run('week_schema', WEEK_SCHEMA_VERSION);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  migrateSqliteWeekSchemaIfNeeded();
 
   const statements = {
     getBoard: db.prepare('SELECT id, name, created_at, updated_at FROM boards WHERE id = ?'),
@@ -127,20 +185,20 @@ function createSqliteStore() {
     renameBoard: db.prepare('UPDATE boards SET name = ?, updated_at = ? WHERE id = ?'),
     touchBoard: db.prepare('UPDATE boards SET updated_at = ? WHERE id = ?'),
     listPlayers: db.prepare(
-      'SELECT display_name, slots, updated_at FROM players WHERE board_id = ? ORDER BY display_name COLLATE NOCASE'
+      'SELECT display_name, slots, updated_at FROM players WHERE board_id = ? AND week = ? ORDER BY display_name COLLATE NOCASE'
     ),
-    listAllPlayerSlots: db.prepare('SELECT board_id, name_key, slots FROM players'),
+    listAllPlayerSlots: db.prepare('SELECT board_id, week, name_key, slots FROM players'),
     updatePlayerSlots: db.prepare(
-      'UPDATE players SET slots = ? WHERE board_id = ? AND name_key = ?'
+      'UPDATE players SET slots = ? WHERE board_id = ? AND week = ? AND name_key = ?'
     ),
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare(
       'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ),
     upsertPlayer: db.prepare(`
-      INSERT INTO players (board_id, name_key, display_name, slots, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(board_id, name_key) DO UPDATE SET
+      INSERT INTO players (board_id, week, name_key, display_name, slots, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(board_id, week, name_key) DO UPDATE SET
         display_name = excluded.display_name,
         slots = excluded.slots,
         updated_at = excluded.updated_at
@@ -152,7 +210,7 @@ function createSqliteStore() {
     if (current && current.value === SLOT_SCHEMA_VERSION) return;
     for (const row of statements.listAllPlayerSlots.all()) {
       const converted = convertLegacyHalfHourSlots(row.slots);
-      statements.updatePlayerSlots.run(JSON.stringify(converted), row.board_id, row.name_key);
+      statements.updatePlayerSlots.run(JSON.stringify(converted), row.board_id, row.week, row.name_key);
     }
     statements.setMeta.run('slot_schema', SLOT_SCHEMA_VERSION);
   }
@@ -160,23 +218,24 @@ function createSqliteStore() {
   return {
     kind: 'sqlite',
     async init() {
+      migrateSqliteWeekSchemaIfNeeded();
       migrateLegacySlotsIfNeeded();
       await this.ensureDefaultBoard();
     },
     async getBoardRow(boardId) {
       return statements.getBoard.get(boardId) || null;
     },
-    async readBoard(boardId) {
+    async readBoard(boardId, week) {
       const board = statements.getBoard.get(boardId);
       if (!board) return null;
-      return mapBoard(board, statements.listPlayers.all(boardId));
+      return mapBoard(board, statements.listPlayers.all(boardId, week), week);
     },
-    async createBoard(id, name) {
+    async createBoard(id, name, week = currentMonday()) {
       const existing = statements.getBoard.get(id);
-      if (existing) return this.readBoard(id);
+      if (existing) return this.readBoard(id, week);
       const ts = nowIso();
       statements.insertBoard.run(id, name, ts, ts);
-      return this.readBoard(id);
+      return this.readBoard(id, week);
     },
     async ensureDefaultBoard() {
       const existing = statements.getBoard.get(DEFAULT_BOARD_ID);
@@ -189,11 +248,11 @@ function createSqliteStore() {
         statements.renameBoard.run(DEFAULT_BOARD_NAME, ts, DEFAULT_BOARD_ID);
       }
     },
-    async saveAvailability(boardId, nameKey, displayName, slots) {
+    async saveAvailability(boardId, week, nameKey, displayName, slots) {
       const ts = nowIso();
-      statements.upsertPlayer.run(boardId, nameKey, displayName, JSON.stringify(slots), ts);
+      statements.upsertPlayer.run(boardId, week, nameKey, displayName, JSON.stringify(slots), ts);
       statements.touchBoard.run(ts, boardId);
-      return this.readBoard(boardId);
+      return this.readBoard(boardId, week);
     },
     async close() {
       db.close();
@@ -243,11 +302,12 @@ function createPostgresStore(databaseUrl) {
       await pool.query(`
         CREATE TABLE IF NOT EXISTS players (
           board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+          week TEXT NOT NULL,
           name_key TEXT NOT NULL,
           display_name TEXT NOT NULL,
           slots JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL,
-          PRIMARY KEY (board_id, name_key)
+          PRIMARY KEY (board_id, week, name_key)
         )
       `);
       await pool.query(`
@@ -256,6 +316,7 @@ function createPostgresStore(databaseUrl) {
           value TEXT NOT NULL
         )
       `);
+      await migratePostgresWeekSchema(pool);
       await migratePostgresLegacySlots(pool);
       await this.ensureDefaultBoard();
     },
@@ -266,24 +327,24 @@ function createPostgresStore(databaseUrl) {
       );
       return result.rows[0] || null;
     },
-    async readBoard(boardId) {
+    async readBoard(boardId, week) {
       const board = await this.getBoardRow(boardId);
       if (!board) return null;
       const players = await pool.query(
-        'SELECT display_name, slots, updated_at FROM players WHERE board_id = $1 ORDER BY LOWER(display_name)',
-        [boardId]
+        'SELECT display_name, slots, updated_at FROM players WHERE board_id = $1 AND week = $2 ORDER BY LOWER(display_name)',
+        [boardId, week]
       );
-      return mapBoard(board, players.rows);
+      return mapBoard(board, players.rows, week);
     },
-    async createBoard(id, name) {
+    async createBoard(id, name, week = currentMonday()) {
       const existing = await this.getBoardRow(id);
-      if (existing) return this.readBoard(id);
+      if (existing) return this.readBoard(id, week);
       const ts = nowIso();
       await pool.query(
         'INSERT INTO boards (id, name, created_at, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
         [id, name, ts, ts]
       );
-      return this.readBoard(id);
+      return this.readBoard(id, week);
     },
     async ensureDefaultBoard() {
       const ts = nowIso();
@@ -296,19 +357,19 @@ function createPostgresStore(databaseUrl) {
         [DEFAULT_BOARD_NAME, ts, DEFAULT_BOARD_ID, LEGACY_DEFAULT_BOARD_NAME]
       );
     },
-    async saveAvailability(boardId, nameKey, displayName, slots) {
+    async saveAvailability(boardId, week, nameKey, displayName, slots) {
       const ts = nowIso();
       await pool.query(
-        `INSERT INTO players (board_id, name_key, display_name, slots, updated_at)
-         VALUES ($1, $2, $3, $4::jsonb, $5)
-         ON CONFLICT (board_id, name_key) DO UPDATE SET
+        `INSERT INTO players (board_id, week, name_key, display_name, slots, updated_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+         ON CONFLICT (board_id, week, name_key) DO UPDATE SET
            display_name = EXCLUDED.display_name,
            slots = EXCLUDED.slots,
            updated_at = EXCLUDED.updated_at`,
-        [boardId, nameKey, displayName, JSON.stringify(slots), ts]
+        [boardId, week, nameKey, displayName, JSON.stringify(slots), ts]
       );
       await pool.query('UPDATE boards SET updated_at = $1 WHERE id = $2', [ts, boardId]);
-      return this.readBoard(boardId);
+      return this.readBoard(boardId, week);
     },
     async close() {
       if (pool) await pool.end();
@@ -316,15 +377,44 @@ function createPostgresStore(databaseUrl) {
   };
 }
 
+async function migratePostgresWeekSchema(pool) {
+  const current = await pool.query('SELECT value FROM meta WHERE key = $1', ['week_schema']);
+  await pool.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS week TEXT');
+  const monday = currentMonday();
+  await pool.query(`UPDATE players SET week = $1 WHERE week IS NULL OR week = ''`, [monday]);
+  await pool.query('ALTER TABLE players ALTER COLUMN week SET NOT NULL');
+
+  const pk = await pool.query(`
+    SELECT a.attname
+    FROM pg_index i
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+    WHERE i.indrelid = 'players'::regclass AND i.indisprimary
+    ORDER BY a.attnum
+  `);
+  const pkColumns = pk.rows.map((row) => row.attname);
+  if (!(pkColumns.includes('week') && pkColumns.length === 3)) {
+    await pool.query('ALTER TABLE players DROP CONSTRAINT IF EXISTS players_pkey');
+    await pool.query('ALTER TABLE players ADD PRIMARY KEY (board_id, week, name_key)');
+  }
+
+  if (!(current.rows[0] && current.rows[0].value === WEEK_SCHEMA_VERSION)) {
+    await pool.query(
+      `INSERT INTO meta (key, value) VALUES ($1, $2)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      ['week_schema', WEEK_SCHEMA_VERSION]
+    );
+  }
+}
+
 async function migratePostgresLegacySlots(pool) {
   const current = await pool.query('SELECT value FROM meta WHERE key = $1', ['slot_schema']);
   if (current.rows[0] && current.rows[0].value === SLOT_SCHEMA_VERSION) return;
-  const players = await pool.query('SELECT board_id, name_key, slots FROM players');
+  const players = await pool.query('SELECT board_id, week, name_key, slots FROM players');
   for (const row of players.rows) {
     const converted = convertLegacyHalfHourSlots(row.slots);
     await pool.query(
-      'UPDATE players SET slots = $1::jsonb WHERE board_id = $2 AND name_key = $3',
-      [JSON.stringify(converted), row.board_id, row.name_key]
+      'UPDATE players SET slots = $1::jsonb WHERE board_id = $2 AND week = $3 AND name_key = $4',
+      [JSON.stringify(converted), row.board_id, row.week, row.name_key]
     );
   }
   await pool.query(

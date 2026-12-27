@@ -6,6 +6,8 @@
   const HALF_HOURS_PER_DAY = 48;
   const POLL_MS = 3000;
   const STORAGE_PREFIX = "premier-availability:";
+  const WEEK_WINDOW = 5;
+  const TIME_ZONE = "Europe/Berlin";
 
   const els = {
     boardName: document.getElementById("board-name"),
@@ -30,10 +32,15 @@
     boardForm: document.getElementById("board-form"),
     boardTitle: document.getElementById("board-title"),
     tabs: Array.from(document.querySelectorAll(".tab")),
+    weekTabs: document.getElementById("week-tabs"),
+    weekPrev: document.getElementById("week-prev"),
+    weekNext: document.getElementById("week-next"),
   };
 
   const state = {
     boardId: resolveBoardId(),
+    week: resolveWeek(),
+    weekWindowStart: null,
     board: null,
     playerName: "",
     mySlots: new Set(),
@@ -70,6 +77,69 @@
     return "default";
   }
 
+  function pad(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function parseYmd(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const utc = new Date(Date.UTC(year, month - 1, day, 12));
+    if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) {
+      return null;
+    }
+    return { year, month, day, utc };
+  }
+
+  function ymdFromUtcDate(date) {
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  }
+
+  function berlinTodayYmd() {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: TIME_ZONE,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  }
+
+  function addDaysYmd(ymd, days) {
+    const parsed = parseYmd(ymd);
+    if (!parsed) return null;
+    return ymdFromUtcDate(new Date(parsed.utc.getTime() + days * 24 * 60 * 60 * 1000));
+  }
+
+  function mondayOfYmd(ymd) {
+    const parsed = parseYmd(ymd);
+    if (!parsed) return null;
+    const weekday = parsed.utc.getUTCDay();
+    const offset = weekday === 0 ? 6 : weekday - 1;
+    return addDaysYmd(ymd, -offset);
+  }
+
+  function currentMonday() {
+    return mondayOfYmd(berlinTodayYmd());
+  }
+
+  function formatDayMonth(ymd) {
+    const parsed = parseYmd(ymd);
+    if (!parsed) return "";
+    return `${pad(parsed.day)}.${pad(parsed.month)}.`;
+  }
+
+  function weekDates(monday) {
+    return Array.from({ length: 7 }, (_, index) => addDaysYmd(monday, index));
+  }
+
+  function resolveWeek() {
+    const params = new URLSearchParams(window.location.search);
+    return mondayOfYmd(params.get("woche") || params.get("week") || "") || currentMonday();
+  }
+
   function storageKey() {
     return STORAGE_PREFIX + state.boardId;
   }
@@ -88,6 +158,11 @@
 
   function slotEndLabel(hour) {
     return hour + 1 === 24 ? "24:00" : slotLabel(hour + 1);
+  }
+
+  function dayHeading(dayIndex) {
+    const date = weekDates(state.week)[dayIndex];
+    return `${DAY_SHORT[dayIndex]} ${formatDayMonth(date)}`;
   }
 
   function normalizeClientSlots(slots) {
@@ -142,6 +217,43 @@
     return "team-empty";
   }
 
+  function ensureWeekWindow() {
+    const current = currentMonday();
+    if (!state.weekWindowStart) state.weekWindowStart = current;
+    const windowEnd = addDaysYmd(state.weekWindowStart, (WEEK_WINDOW - 1) * 7);
+    if (state.week < state.weekWindowStart || state.week > windowEnd) {
+      state.weekWindowStart = state.week;
+    }
+  }
+
+  function weekUrl(week) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("woche", week);
+    return url;
+  }
+
+  function syncWeekUrl({ replace = false } = {}) {
+    const url = weekUrl(state.week);
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    if (replace) window.history.replaceState({ week: state.week }, "", next);
+    else window.history.pushState({ week: state.week }, "", next);
+  }
+
+  function renderWeekTabs() {
+    ensureWeekWindow();
+    const tabs = [];
+    for (let index = 0; index < WEEK_WINDOW; index += 1) {
+      const monday = addDaysYmd(state.weekWindowStart, index * 7);
+      const active = monday === state.week;
+      tabs.push(
+        `<button type="button" class="week-tab${active ? " is-active" : ""}" role="tab" aria-selected="${active}" data-week="${monday}">Mo ${formatDayMonth(monday)}</button>`
+      );
+    }
+    els.weekTabs.innerHTML = tabs.join("");
+    const activeTab = els.weekTabs.querySelector(".week-tab.is-active");
+    if (activeTab) activeTab.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }
+
   function renderReadyTimes() {
     const { counts } = teamCounts();
     const pills = [];
@@ -159,7 +271,7 @@
           }
         } else if (start !== null) {
           pills.push(
-            `${DAYS[day]} ${slotLabel(start)}–${slotLabel(hour)} · ${minCount} Spieler`
+            `${dayHeading(day)} ${slotLabel(start)}–${slotLabel(hour)} · ${minCount} Spieler`
           );
           start = null;
           minCount = Infinity;
@@ -179,11 +291,11 @@
       .map((player) => `<option value="${escapeHtml(player.name)}"></option>`)
       .join("");
     if (!players.length) {
-      els.playersHint.textContent = "Noch niemand hat Zeiten eingetragen.";
+      els.playersHint.textContent = "Noch niemand hat Zeiten für diese Woche eingetragen.";
       els.playerList.innerHTML = "";
       return;
     }
-    els.playersHint.textContent = `${players.length} Spieler haben Zeiten gespeichert.`;
+    els.playersHint.textContent = `${players.length} Spieler haben Zeiten für diese Woche gespeichert.`;
     els.playerList.innerHTML = players
       .map((player) => `<li>${escapeHtml(player.name)} · ${normalizeClientSlots(player.slots).size} Stunden</li>`)
       .join("");
@@ -199,6 +311,7 @@
 
   function buildGrid(kind) {
     const { start, end } = visibleSlotRange();
+    const dates = weekDates(state.week);
     const table = document.createElement("table");
     table.className = "schedule";
     table.dataset.kind = kind;
@@ -206,7 +319,7 @@
     const headRow = document.createElement("tr");
     headRow.innerHTML = `<th class="time-label">Zeit</th>${DAYS.map(
       (day, index) =>
-        `<th aria-label="${day}"><span class="day-full">${day}</span><span class="day-short">${DAY_SHORT[index]}</span></th>`
+        `<th aria-label="${day} ${formatDayMonth(dates[index])}"><span class="day-full">${DAY_SHORT[index]}</span><span class="day-short">${DAY_SHORT[index]}</span><span class="day-date">${formatDayMonth(dates[index])}</span></th>`
     ).join("")}`;
     thead.appendChild(headRow);
     table.appendChild(thead);
@@ -223,7 +336,7 @@
         cell.dataset.slot = String(slotIndex(day, hour));
         cell.dataset.day = String(day);
         cell.dataset.hour = String(hour);
-        cell.title = `${DAYS[day]} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
+        cell.title = `${dayHeading(day)} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
         row.appendChild(cell);
       }
       tbody.appendChild(row);
@@ -270,7 +383,7 @@
     const hour = slot % SLOTS_PER_DAY;
     const { names, counts } = teamCounts();
     const available = names[slot];
-    const when = `${DAYS[day]} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
+    const when = `${dayHeading(day)} ${slotLabel(hour)}–${slotEndLabel(hour)}`;
     if (!available.length) {
       els.slotDetail.textContent = `${when}: niemand verfügbar.`;
       return;
@@ -350,7 +463,9 @@
   }
 
   async function fetchBoard() {
-    const response = await fetch(`/api/boards/${encodeURIComponent(state.boardId)}`);
+    const response = await fetch(
+      `/api/boards/${encodeURIComponent(state.boardId)}?woche=${encodeURIComponent(state.week)}`
+    );
     if (!response.ok) throw new Error("Board konnte nicht geladen werden.");
     return response.json();
   }
@@ -365,6 +480,7 @@
         body: JSON.stringify({
           playerName: state.playerName,
           slots: Array.from(state.mySlots).sort((a, b) => a - b),
+          week: state.week,
         }),
       });
       if (!response.ok) throw new Error("Speichern fehlgeschlagen.");
@@ -392,6 +508,7 @@
       els.playerHint.textContent = `Du trägst Zeiten als ${state.playerName} ein.`;
       els.mineHint.textContent = "Klicke oder ziehe über die 1-Stunden-Slots, um sie zu markieren oder zu löschen.";
     }
+    renderWeekTabs();
     renderPlayers();
     renderReadyTimes();
     paintMineGrid();
@@ -401,13 +518,16 @@
 
   async function loadBoard({ initial = false } = {}) {
     state.board = await fetchBoard();
+    if (state.board.week) state.week = state.board.week;
     if (initial) {
       const remembered = localStorage.getItem(storageKey());
       if (remembered) {
         state.playerName = remembered;
         els.playerName.value = remembered;
       }
+      renderWeekTabs();
       renderGrids();
+      syncWeekUrl({ replace: true });
     }
     if (!state.painting && !state.saving && !state.dirty) {
       syncFromBoard();
@@ -417,6 +537,20 @@
       paintTeamGrid();
     }
     els.liveStatus.textContent = "Live-Aktualisierung aktiv";
+  }
+
+  async function selectWeek(week, { updateHistory = true } = {}) {
+    if (!week || week === state.week || state.saving) return;
+    if (state.painting) return;
+    if (state.dirty) await saveAvailability();
+    state.week = week;
+    state.hoverSlot = null;
+    state.dirty = false;
+    if (updateHistory) syncWeekUrl();
+    renderWeekTabs();
+    await loadBoard();
+    renderGrids();
+    syncFromBoard();
   }
 
   function setRange(range) {
@@ -429,11 +563,12 @@
   }
 
   async function copyLink() {
+    syncWeekUrl({ replace: true });
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(weekUrl(state.week).toString());
       showToast("Link kopiert!");
     } catch (_error) {
-      window.prompt("Link kopieren:", window.location.href);
+      window.prompt("Link kopieren:", weekUrl(state.week).toString());
     }
   }
 
@@ -454,6 +589,28 @@
     else showToast(`Willkommen zurück, ${name}!`);
   });
 
+  els.weekTabs.addEventListener("click", (event) => {
+    const tab = event.target.closest(".week-tab");
+    if (!tab) return;
+    selectWeek(tab.dataset.week).catch(() => {
+      showToast("Woche konnte nicht geladen werden.");
+    });
+  });
+  els.weekPrev.addEventListener("click", () => {
+    state.weekWindowStart = addDaysYmd(state.weekWindowStart || currentMonday(), -7);
+    renderWeekTabs();
+  });
+  els.weekNext.addEventListener("click", () => {
+    state.weekWindowStart = addDaysYmd(state.weekWindowStart || currentMonday(), 7);
+    renderWeekTabs();
+  });
+  window.addEventListener("popstate", () => {
+    const week = resolveWeek();
+    selectWeek(week, { updateHistory: false }).catch(() => {
+      els.liveStatus.textContent = "Woche konnte nicht geladen werden.";
+    });
+  });
+
   els.copyBtn.addEventListener("click", copyLink);
   els.rangeEvening.addEventListener("click", () => setRange("evening"));
   els.rangeFull.addEventListener("click", () => setRange("full"));
@@ -470,18 +627,18 @@
     const response = await fetch("/api/boards", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, id: slugify(name) }),
+      body: JSON.stringify({ name, id: slugify(name), week: state.week }),
     });
     const payload = await response.json();
     if (response.status === 409 && payload.id) {
-      window.location.href = `/board/${payload.id}`;
+      window.location.href = `/board/${payload.id}?woche=${encodeURIComponent(state.week)}`;
       return;
     }
     if (!response.ok) {
       showToast(payload.error || "Board konnte nicht erstellt werden.");
       return;
     }
-    window.location.href = `/board/${payload.id}`;
+    window.location.href = `/board/${payload.id}?woche=${encodeURIComponent(state.week)}`;
   });
 
   els.tabs.forEach((tab) => {
@@ -502,6 +659,8 @@
     });
   }, POLL_MS);
 
+  state.weekWindowStart = currentMonday();
+  renderWeekTabs();
   loadBoard({ initial: true }).catch(() => {
     els.liveStatus.textContent = "Board konnte nicht geladen werden.";
   });

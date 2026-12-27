@@ -7,7 +7,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/api.test.js test/postgres.test.js test/slots.test.js test/legacy.test.js"
+    "test": "node --test test/api.test.js test/postgres.test.js test/slots.test.js test/legacy.test.js test/weeks.test.js"
   },
   "engines": {
     "node": ">=22"

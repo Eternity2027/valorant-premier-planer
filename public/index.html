@@ -9,17 +9,14 @@
       content="Klick-&-Ziehen-Raster für die Team-Eternity-Terminfindung. Ohne Login, Zeiten in 1-Stunden-Slots."
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=hours" />
+    <link rel="stylesheet" href="/styles.css?v=compact" />
   </head>
   <body>
     <div class="page">
       <header class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Verfügbarkeit</p>
           <h1>Team Eternity</h1>
-          <p class="lede">
-            Klick-&amp;-Ziehen-Raster: Namen wählen, Slots markieren, Link teilen. Kein Login nötig.
-          </p>
+          <p class="live-status" id="live-status">Live-Aktualisierung aktiv</p>
         </div>
         <div class="hero-actions">
           <button type="button" class="btn btn-primary" id="copy-link-btn">Link kopieren</button>
@@ -27,17 +24,15 @@
         </div>
       </header>
 
-      <section class="toolbar card">
-        <div class="board-meta">
-          <div>
-            <p class="label">Aktuelles Board</p>
-            <h2 id="board-name">Team Eternity</h2>
-          </div>
-          <p class="live-status" id="live-status">Live-Aktualisierung aktiv</p>
+      <section class="card controls-card">
+        <div class="week-bar">
+          <button type="button" class="week-nav" id="week-prev" aria-label="Frühere Wochen">‹</button>
+          <div id="week-tabs" class="week-tabs" role="tablist" aria-label="Kalenderwochen"></div>
+          <button type="button" class="week-nav" id="week-next" aria-label="Spätere Wochen">›</button>
         </div>
 
         <form class="player-form" id="player-form">
-          <label class="label" for="player-name">Dein Spielername</label>
+          <label class="sr-only" for="player-name">Dein Spielername</label>
           <div class="player-row">
             <input
               id="player-name"
@@ -45,32 +40,29 @@
               list="player-suggestions"
               maxlength="32"
               autocomplete="nickname"
-              placeholder="Namen eingeben oder auswählen"
+              placeholder="Spielername"
             />
             <datalist id="player-suggestions"></datalist>
             <button type="submit" class="btn btn-primary">Eintragen</button>
           </div>
-          <p class="hint" id="player-hint">Wähle deinen Namen, danach kannst du Zeiten per Klick oder Ziehen markieren.</p>
+          <p class="hint" id="player-hint">Namen wählen, dann Zeiten ziehen.</p>
         </form>
-      </section>
 
-      <section class="card legend-card">
-        <div class="legend" aria-label="Farblegende">
-          <span class="legend-item"><i class="swatch swatch-empty"></i> Weiß: 0</span>
-          <span class="legend-item"><i class="swatch swatch-partial"></i> Gelb: 1–4 (fehlen noch Leute)</span>
-          <span class="legend-item"><i class="swatch swatch-ready"></i> Grün: 5+ (spielbereit)</span>
+        <div class="legend-card">
+          <div class="legend" aria-label="Farblegende">
+            <span class="legend-item"><i class="swatch swatch-empty"></i> Weiß 0</span>
+            <span class="legend-item"><i class="swatch swatch-partial"></i> Gelb 1–4</span>
+            <span class="legend-item"><i class="swatch swatch-ready"></i> Grün 5+</span>
+          </div>
+          <div class="range-toggle" role="group" aria-label="Sichtbarer Zeitraum">
+            <button type="button" class="chip is-active" id="range-evening" data-range="evening">14–24</button>
+            <button type="button" class="chip" id="range-full" data-range="full">0–24</button>
+          </div>
         </div>
-        <div class="range-toggle" role="group" aria-label="Sichtbarer Zeitraum">
-          <button type="button" class="chip is-active" id="range-evening" data-range="evening">14:00–24:00</button>
-          <button type="button" class="chip" id="range-full" data-range="full">Ganzer Tag 00:00–24:00</button>
-        </div>
+        <h2 id="board-name" class="sr-only">Team Eternity</h2>
       </section>
 
       <section class="card ready-card">
-        <div class="section-head">
-          <h2>Spielbereite Zeiten (5+ Spieler)</h2>
-          <p class="hint">Zusammenhängende grüne Blöcke, in denen ein 5-Stack möglich ist.</p>
-        </div>
         <div id="ready-times" class="ready-times" aria-live="polite"></div>
       </section>
 
@@ -83,7 +75,7 @@
         <article class="card grid-card" data-panel="mine">
           <div class="section-head">
             <h2>Meine Verfügbarkeit</h2>
-            <p class="hint" id="mine-hint">Klicke oder ziehe über die 1-Stunden-Slots, um sie zu markieren oder zu löschen.</p>
+            <p class="hint sr-only" id="mine-hint">Klicke oder ziehe über die 1-Stunden-Slots, um sie zu markieren oder zu löschen.</p>
           </div>
           <div id="my-grid" class="grid-wrap"></div>
         </article>
@@ -91,7 +83,6 @@
         <article class="card grid-card" data-panel="team">
           <div class="section-head">
             <h2>Team-Übersicht</h2>
-            <p class="hint">Fahre über eine Stunde oder tippe sie an, um zu sehen, wer verfügbar ist.</p>
           </div>
           <div id="team-grid" class="grid-wrap"></div>
           <div id="slot-detail" class="slot-detail" aria-live="polite">
@@ -124,6 +115,6 @@
       </form>
     </dialog>
 
-    <script src="/app.js?v=hours"></script>
+    <script src="/app.js?v=compact"></script>
   </body>
 </html>

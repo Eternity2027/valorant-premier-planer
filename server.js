@@ -4,6 +4,7 @@ const path = require('node:path');
 const express = require('express');
 const { createStore, DEFAULT_BOARD_ID } = require('./store');
 const { parseIncomingSlots } = require('./slots');
+const { normalizeWeek } = require('./weeks');
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_NAME_LENGTH = 32;
@@ -47,6 +48,11 @@ function parseSlots(raw) {
   return parseIncomingSlots(raw);
 }
 
+function resolveRequestWeek(raw) {
+  if (raw == null || String(raw).trim() === '') return normalizeWeek('');
+  return normalizeWeek(raw, { fallbackToCurrent: false });
+}
+
 function asyncHandler(handler) {
   return (req, res, next) => {
     Promise.resolve(handler(req, res, next)).catch(next);
@@ -75,14 +81,19 @@ app.get(
       res.status(400).json({ error: 'Ungültige Board-ID.' });
       return;
     }
-    let board = await store.readBoard(boardId);
+    const week = resolveRequestWeek(req.query.week || req.query.woche);
+    if (!week) {
+      res.status(400).json({ error: 'Ungültige Woche.' });
+      return;
+    }
+    let board = await store.readBoard(boardId, week);
     if (!board && boardId !== DEFAULT_BOARD_ID) {
       const fallbackName = boardId
         .split('-')
         .filter(Boolean)
         .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
         .join(' ');
-      board = await store.createBoard(boardId, fallbackName || boardId);
+      board = await store.createBoard(boardId, fallbackName || boardId, week);
     }
     if (!board) {
       res.status(404).json({ error: 'Board nicht gefunden.' });
@@ -109,7 +120,12 @@ app.post(
       res.status(409).json({ error: 'Ein Board mit diesem Namen existiert bereits.', id: requestedId });
       return;
     }
-    const board = await store.createBoard(requestedId, name);
+    const week = resolveRequestWeek(req.body?.week || req.body?.woche);
+    if (!week) {
+      res.status(400).json({ error: 'Ungültige Woche.' });
+      return;
+    }
+    const board = await store.createBoard(requestedId, name, week);
     res.status(201).json(board);
   })
 );
@@ -126,6 +142,11 @@ app.put(
       if (boardId === DEFAULT_BOARD_ID) await store.ensureDefaultBoard();
       else await store.createBoard(boardId, boardId);
     }
+    const week = resolveRequestWeek(req.body?.week || req.body?.woche || req.query.week || req.query.woche);
+    if (!week) {
+      res.status(400).json({ error: 'Ungültige Woche.' });
+      return;
+    }
     const playerName = normalizePlayerName(req.body?.playerName);
     const slots = parseSlots(req.body?.slots);
     if (!playerName) {
@@ -136,7 +157,7 @@ app.put(
       res.status(400).json({ error: 'Ungültige Zeitslots.' });
       return;
     }
-    const board = await store.saveAvailability(boardId, nameKey(playerName), playerName, slots);
+    const board = await store.saveAvailability(boardId, week, nameKey(playerName), playerName, slots);
     res.json(board);
   })
 );
